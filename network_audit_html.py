@@ -1844,7 +1844,6 @@ def _html_shell_triage(
 <div class="app-shell">
   <aside class="triage-rail" id="triageRail">
     <div class="rail-top">
-      <span class="brand"><span class="brand-dot"></span>network_audit</span>
       <a href="index.html" class="nowrap" style="font-size:12px">← 總覽地圖</a>
     </div>
     <div>
@@ -3425,7 +3424,6 @@ def render_index_html(entries: list[dict], generated_at: str) -> str:
   <header class="top-header">
     <div>
       <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px">
-        <span class="brand"><span class="brand-dot"></span>network_audit</span>
         {_traffic_light_html(overall_light, overall_lbl)}
       </div>
       <h1>網路安全稽核戰情總覽</h1>
