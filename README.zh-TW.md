@@ -27,7 +27,7 @@
 - 特別指定 `--html-out <檔案或目錄>` 時，會同步於 HTML 目標目錄建立／更新 `index.html` 總覽頁（原始 `.json` 仍保留在私有的 `--reports-dir`）。
 
 ### 4. 純標準函式庫與隱私保護
-- **零 `pip` 依賴**（純 Python 3.10+ 標準函式庫，內建 `mmdb_reader.py`）。
+- **零 `pip` 依賴**（純 Python 3.10+ 標準函式庫，內建 MMDB 讀取器、RFC 5424 日誌器與 Geo／TWNIC 查詢表）。
 - **全程唯讀**：絕不修改路由器、Pi-hole、防火牆、ACL 或任何系統設定。
 - **RFC 5424 單行日誌**輸出至 `stderr`（`--log-level`），不寫 log 檔，內建 Token／金鑰遮蔽。
 
@@ -37,11 +37,8 @@
 
 | 檔案 | 說明 |
 | --- | --- |
-| `network_audit.py` | 主程式 CLI（attack／group 稽核、快取管理、離線資料庫更新） |
-| `network_audit_html.py` | 獨立離線 HTML 報表轉檔工具（`--json`） |
-| `mmdb_reader.py` | 極簡純 stdlib MaxMind DB（MMDB）讀取器 |
-| `geo_tables.py` | ISO-3166-1 alpha-2（繁中）、TWNIC IPv4 與 ASN 查詢表 |
-| `syslog_fmt.py` | RFC 5424 主控台日誌器（僅輸出 `stderr`，不寫檔） |
+| `network_audit.py` | 獨立單檔主程式 CLI（attack／group 稽核、快取管理、離線資料庫更新，內建 RFC 5424 日誌器、MMDB 讀取器與 ISO-3166-1／TWNIC 查詢表） |
+| `network_audit_html.py` | 獨立單檔離線 HTML 報表轉檔工具（`--json`，內建完整 249 國 ISO-3166-1 繁中對照表） |
 | `.env.example` | 環境變數範本檔 |
 
 執行期目錄（已由 `.gitignore` 排除）：
@@ -235,6 +232,6 @@ python3 network_audit.py --update-db
 - **IP2Location LITE 與 IP2Proxy LITE**：需至 <https://lite.ip2location.com/> 免費註冊取得下載 Token，禁止再散布 `.MMDB` 檔案。
   本產品可使用來自 <https://lite.ip2location.com/> 的 IP2Location LITE 資料。
 - **IPsum**：每日更新的惡意 IP 共識清單，來源為 <https://github.com/stamparm/ipsum>。
-- **`geo_tables.py` 參考來源**：
+- **內建查詢表參考來源**：
   - ISO-3166-1 alpha-2（繁中）：Wikipedia
   - TWNIC IPv4 / ASN 核發清單：<https://rms.twnic.tw/help_ipv4_assign.php> 與 <https://rms.twnic.tw/help_asn_assign.php>

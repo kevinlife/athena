@@ -27,7 +27,7 @@
 - 显式指定 `--html-out <文件或目录>` 时，会同步在 HTML 目标目录生成／更新 `index.html` 总览页（原始 `.json` 仍保留在私有的 `--reports-dir`）。
 
 ### 4. 纯标准库与隐私保护
-- **零 `pip` 依赖**（纯 Python 3.10+ 标准库，内置 `mmdb_reader.py`）。
+- **零 `pip` 依赖**（纯 Python 3.10+ 标准库，内置 MMDB 读取器、RFC 5424 日志器与 Geo／TWNIC 查询表）。
 - **全程只读**：绝不修改路由器、Pi-hole、防火墙、ACL 或任何系统配置。
 - **RFC 5424 单行日志**输出至 `stderr`（`--log-level`），不写日志文件，内置 Token／密钥脱敏。
 
@@ -37,11 +37,8 @@
 
 | 文件 | 说明 |
 | --- | --- |
-| `network_audit.py` | 主程序 CLI（attack／group 审计、缓存管理、离线数据库更新） |
-| `network_audit_html.py` | 独立离线 HTML 报告转换工具（`--json`） |
-| `mmdb_reader.py` | 极简纯 stdlib MaxMind DB（MMDB）读取器 |
-| `geo_tables.py` | ISO-3166-1 alpha-2（繁体中文）、TWNIC IPv4 与 ASN 查询表 |
-| `syslog_fmt.py` | RFC 5424 控制台日志器（仅输出 `stderr`，不写文件） |
+| `network_audit.py` | 独立单文件主程序 CLI（attack／group 审计、缓存管理、离线数据库更新，内置 RFC 5424 日志器、MMDB 读取器与 ISO-3166-1／TWNIC 查询表） |
+| `network_audit_html.py` | 独立单文件离线 HTML 报告转换工具（`--json`，内置完整 249 国 ISO-3166-1 繁体中文对照表） |
 | `.env.example` | 环境变量模板文件 |
 
 运行期目录（已由 `.gitignore` 排除）：
@@ -235,6 +232,6 @@ python3 network_audit.py --update-db
 - **IP2Location LITE 与 IP2Proxy LITE**：需前往 <https://lite.ip2location.com/> 免费注册获取下载 Token，禁止再分发 `.MMDB` 文件。
   本产品可使用来自 <https://lite.ip2location.com/> 的 IP2Location LITE 数据。
 - **IPsum**：每日更新的恶意 IP 共识清单，来源为 <https://github.com/stamparm/ipsum>。
-- **`geo_tables.py` 参考来源**：
+- **内置查询表参考来源**：
   - ISO-3166-1 alpha-2（繁体中文）：Wikipedia
   - TWNIC IPv4 / ASN 分配清单：<https://rms.twnic.tw/help_ipv4_assign.php> 与 <https://rms.twnic.tw/help_asn_assign.php>

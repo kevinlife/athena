@@ -27,7 +27,7 @@ Read-only network security forensics and device-group threat audit toolkit (offl
 - When `--html-out <file-or-dir>` is passed, automatically builds/updates an `index.html` overview page in the HTML output directory (keeping raw `.json` reports in your private `--reports-dir`).
 
 ### 4. Pure Standard Library & Built-in Privacy Guards
-- **Zero `pip` dependencies** (Python 3.10+ stdlib only, including built-in `mmdb_reader.py`).
+- **Zero `pip` dependencies** (Python 3.10+ stdlib only, with built-in MMDB reader, RFC 5424 console logger, and GeoIP/TWNIC lookup tables).
 - **Strictly read-only**: never modifies router, Pi-hole, firewall, ACL, or system settings.
 - **RFC 5424 console logging** to `stderr` (`--log-level`), zero log files, with built-in secret redaction for tokens and keys.
 
@@ -37,11 +37,8 @@ Read-only network security forensics and device-group threat audit toolkit (offl
 
 | File | Description |
 | --- | --- |
-| `network_audit.py` | Main CLI for attack/group audit, cache management, and offline DB updates |
-| `network_audit_html.py` | Standalone offline HTML report renderer (`--json`) |
-| `mmdb_reader.py` | Minimal pure-stdlib MaxMind DB (MMDB) reader |
-| `geo_tables.py` | ISO-3166-1 alpha-2 (zh-TW), TWNIC IPv4, and TWNIC ASN lookup tables |
-| `syslog_fmt.py` | RFC 5424 console logger (stderr-only, zero log files) |
+| `network_audit.py` | Standalone main CLI for attack/group audit, cache management, and offline DB updates (includes built-in RFC 5424 logger, MMDB reader, and ISO-3166-1 / TWNIC tables) |
+| `network_audit_html.py` | Standalone offline HTML report renderer (`--json`, includes full 249-country ISO-3166-1 zh-TW map) |
 | `.env.example` | Environment variable template |
 
 Runtime directories (excluded via `.gitignore`):
@@ -235,6 +232,6 @@ No third-party threat-intelligence databases are redistributed in this repositor
 - **IP2Location LITE & IP2Proxy LITE**: Free registration required at <https://lite.ip2location.com/> to obtain a download token. Redistribution of `.MMDB` files is prohibited.
   This product can use IP2Location LITE data available from <https://lite.ip2location.com/>.
 - **IPsum**: Daily malicious IP consensus feed from <https://github.com/stamparm/ipsum>.
-- **`geo_tables.py` reference sources**:
+- **Built-in lookup table reference sources**:
   - ISO-3166-1 alpha-2 (zh-TW): Wikipedia
   - TWNIC IPv4 / ASN assignments: <https://rms.twnic.tw/help_ipv4_assign.php> and <https://rms.twnic.tw/help_asn_assign.php>
