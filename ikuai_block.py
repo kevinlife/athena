@@ -1238,6 +1238,15 @@ def main() -> int:
     TZ = _load_tz()
     cfg = _load_cfg()
 
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--env-file", type=Path, default=argparse.SUPPRESS, help=f".env 環境變數檔路徑（預設：{env_file}）。")
+    common.add_argument("--log-level", choices=LEVEL_CHOICES, default=argparse.SUPPRESS, help="主控台與日誌檔輸出等級（預設：info）。")
+    common.add_argument(
+        "--logfile",
+        default=argparse.SUPPRESS,
+        help="選填日誌檔路徑，支援 {program} 與 {timestamp}（例：logs/{program}_{timestamp}.log）；未指定則不寫檔。",
+    )
+
     parser = argparse.ArgumentParser(
         description="根據 network_audit.py 攻擊稽核 JSON 報表自動管理 iKuai IPv4 臨時封鎖清單（預設預覽模式）。"
     )
@@ -1245,7 +1254,7 @@ def main() -> int:
     add_log_level_arg(parser)
     sub = parser.add_subparsers(dest="command", title="可用子指令", required=True)
 
-    p_sync = sub.add_parser("sync", help="讀取報表 JSON，封鎖新高風險 IP、自動續期累犯並解除到期封鎖。")
+    p_sync = sub.add_parser("sync", parents=[common], help="讀取報表 JSON，封鎖新高風險 IP、自動續期累犯並解除到期封鎖。")
     p_sync.add_argument("--from-json", type=Path, default=None, help="攻擊稽核 JSON 報表路徑（檔名須含時間戳記 YYYYMMDD_HHMMSS；預設自動挑選 REPORTS_DIR 最新報表）。")
     p_sync.add_argument("--min-ipsum", type=int, default=None, help=f"IPsum 最低威脅等級門檻（預設：{cfg['min_ipsum']}）。")
     p_sync.add_argument("--min-count", type=int, default=None, help=f"最低連線次數門檻（預設：{cfg['min_count']}）。")
@@ -1259,14 +1268,14 @@ def main() -> int:
     p_sync.add_argument("--apply", action="store_true", help="實際寫入 iKuai 與狀態檔（預設僅預覽，不修改）。")
     p_sync.add_argument("--json", action="store_true", help="以 JSON 格式輸出結果至 stdout（日誌仍可寫入 --logfile）。")
 
-    p_status = sub.add_parser("status", help="顯示目前封鎖中的 IP、開始與預計解封時間，以及與 iKuai 的同步狀態。")
+    p_status = sub.add_parser("status", parents=[common], help="顯示目前封鎖中的 IP、開始與預計解封時間，以及與 iKuai 的同步狀態。")
     p_status.add_argument("--json", action="store_true", help="以 JSON 格式輸出狀態至 stdout。")
 
-    p_expire = sub.add_parser("expire", help="僅清理已超過封鎖期限（TTL 到期）的 IP。")
+    p_expire = sub.add_parser("expire", parents=[common], help="僅清理已超過封鎖期限（TTL 到期）的 IP。")
     p_expire.add_argument("--apply", action="store_true", help="實際寫入 iKuai 與狀態檔（預設僅預覽，不修改）。")
     p_expire.add_argument("--json", action="store_true", help="以 JSON 格式輸出結果至 stdout（日誌仍可寫入 --logfile）。")
 
-    p_unblock = sub.add_parser("unblock", help="手動解除指定 IP 或全部封鎖（--all）。")
+    p_unblock = sub.add_parser("unblock", parents=[common], help="手動解除指定 IP 或全部封鎖（--all）。")
     p_unblock.add_argument("ips", nargs="*", help="欲解除封鎖的 IPv4 位址。")
     p_unblock.add_argument("--all", action="store_true", help="解除目前管理中的所有封鎖 IP。")
     p_unblock.add_argument("--apply", action="store_true", help="實際寫入 iKuai 與狀態檔（預設僅預覽，不修改）。")
