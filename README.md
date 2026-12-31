@@ -39,6 +39,7 @@ Read-only network security forensics and device-group threat audit toolkit (offl
 | --- | --- |
 | `network_audit.py` | Standalone main CLI for attack/group audit, cache management, and offline DB updates (includes built-in human-readable logger, MMDB reader, and ISO-3166-1 / TWNIC tables) |
 | `network_audit_html.py` | Standalone offline HTML report renderer (`--json`, includes full 249-country ISO-3166-1 zh-TW map) |
+| `ikuai_block.py` | Optional standalone iKuai IPv4 temporary blocklist manager driven by `network_audit.py` JSON reports (`sync` / `status` / `expire` / `unblock`, default dry-run) |
 | `.env.example` | Environment variable template |
 
 Runtime directories (excluded via `.gitignore`):
@@ -216,6 +217,33 @@ python3 network_audit.py --update-db
 | `--html-out <file\|dir>` | *(same dir)* | Optional HTML output file or directory (also generates/updates `index.html`) |
 | `--log-level <level>` | `info` | Log verbosity on `stdout` and `--logfile` |
 | `--logfile <path>` | *(none)* | Optional log file path supporting `{program}` and `{timestamp}` |
+
+### `ikuai_block.py` (Optional iKuai Auto-Blocker)
+
+Strictly separate from read-only `network_audit.py`. Reads attack audit JSON files (`threat_intel.recommended_blocklist.ips`) and manages a single dedicated iKuai ACL drop rule (`AthenaAutoBlock`, default `dir=forward`, `src_addr.custom`) with automatic TTL expiration and re-offender renewal.
+
+- **Defaults**: `ipsum >= 7` AND `count >= 50`, `TTL = 72h`, auto-renew `+72h` on newer reports, Shodan/Censys **not** excluded (`BLOCK_EXCLUDE_SCANNERS=false`).
+- **Safety guards**: defaults to **dry-run** (pass `--apply` to write); requires a valid `YYYYMMDD_HHMMSS` timestamp in the JSON filename strictly newer than `last_synced_report_ts`; blocks non-global IPs, own WAN IPv4s, common public DNS, and `BLOCK_ALLOWLIST`; disables the ACL rule and clears `src_addr.custom` when active count drops to 0.
+- **Global flags** (before subcommand): `--env-file <path>`, `--log-level <level>`, `--logfile <path>` (supports `{program}` and `{timestamp}`).
+- **Optional env vars** (see `.env.example`): `BLOCK_ACL_NAME`, `BLOCK_ACL_DIR`, `BLOCK_ACL_IN_IFACE`, `BLOCK_ACL_PRIO`, `BLOCK_MIN_IPSUM`, `BLOCK_MIN_COUNT`, `BLOCK_TTL_HOURS`, `BLOCK_EXTEND_ON_HIT`, `BLOCK_EXCLUDE_SCANNERS`, `BLOCK_ALLOWLIST`, `BLOCK_ALLOWLIST_FILE`, `BLOCK_MAX_ADD`, `BLOCK_MAX_TOTAL`, `BLOCK_STATE_FILE`.
+
+```bash
+# Preview changes (dry-run, no router mutations)
+python3 ikuai_block.py --env-file /path/to/.env --logfile logs/{program}_{timestamp}.log sync
+
+# Apply blocklist updates to iKuai
+python3 ikuai_block.py --env-file /path/to/.env sync --apply
+
+# Show active blocked IPs, start/expiry times, remaining TTL, and drift status
+python3 ikuai_block.py --env-file /path/to/.env status
+
+# Remove only TTL-expired IPs (suitable for hourly cron)
+python3 ikuai_block.py --env-file /path/to/.env expire --apply
+
+# Manual rollback (single IP or all)
+python3 ikuai_block.py --env-file /path/to/.env unblock 198.51.100.10 --apply
+python3 ikuai_block.py --env-file /path/to/.env unblock --all --apply
+```
 
 ---
 

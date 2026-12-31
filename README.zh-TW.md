@@ -29,7 +29,7 @@
 ### 4. 純標準函式庫與隱私保護
 - **零 `pip` 依賴**（純 Python 3.10+ 標準函式庫，內建 MMDB 讀取器、RFC 5424 日誌器與 Geo／TWNIC 查詢表）。
 - **全程唯讀**：絕不修改路由器、Pi-hole、防火牆、ACL 或任何系統設定。
-- **RFC 5424 單行日誌**輸出至 `stderr`（`--log-level`），不寫 log 檔，內建 Token／金鑰遮蔽。
+- **可讀繁體中文日誌**：輸出純文字 `YYYY-MM-DD HH:MM:SS [LEVEL] ...` 至 `stdout` 與選填 `--logfile`（支援 `{program}` 與 `{timestamp}`，預設不寫檔），內建 Token／金鑰遮蔽。
 
 ---
 
@@ -37,8 +37,9 @@
 
 | 檔案 | 說明 |
 | --- | --- |
-| `network_audit.py` | 獨立單檔主程式 CLI（attack／group 稽核、快取管理、離線資料庫更新，內建 RFC 5424 日誌器、MMDB 讀取器與 ISO-3166-1／TWNIC 查詢表） |
+| `network_audit.py` | 獨立單檔主程式 CLI（attack／group 稽核、快取管理、離線資料庫更新，內建繁體中文日誌器、MMDB 讀取器與 ISO-3166-1／TWNIC 查詢表） |
 | `network_audit_html.py` | 獨立單檔離線 HTML 報表轉檔工具（`--json`，內建完整 249 國 ISO-3166-1 繁中對照表） |
+| `ikuai_block.py` | 選配獨立單檔 iKuai IPv4 臨時封鎖管理工具，依 `network_audit.py` 報表 JSON 執行 `sync` / `status` / `expire` / `unblock`（預設預覽模式） |
 | `.env.example` | 環境變數範本檔 |
 
 執行期目錄（已由 `.gitignore` 排除）：
@@ -205,7 +206,8 @@ python3 network_audit.py --update-db
 | `--html-out <檔案\|目錄>` | *(無)* | 傳遞給 `network_audit_html.py` 的目標路徑（同時更新 `index.html`） |
 | `--no-html` | `false` | 產出 JSON 後略過呼叫 `network_audit_html.py` |
 | `--stdout-json` | `false` | 改將 JSON 內容輸出至 `stdout`（方便管線整合） |
-| `--log-level <等級>` | `info` | RFC 5424 `stderr` 日誌等級（`debug`、`info`、`notice`、`warning`、`error`、`crit`） |
+| `--log-level <等級>` | `info` | `stdout` 與 `--logfile` 日誌等級（`debug`、`info`、`notice`、`warning`、`error`、`crit`） |
+| `--logfile <路徑>` | *(無)* | 選填日誌檔路徑，支援 `{program}` 與 `{timestamp}`（例：`logs/{program}_{timestamp}.log`）；未指定不寫檔 |
 
 ### `network_audit_html.py`
 
@@ -213,7 +215,35 @@ python3 network_audit.py --update-db
 | --- | --- | --- |
 | `--json <路徑>` | *(必填)* | `network_audit.py` 產出的輸入 JSON 檔 |
 | `--html-out <檔案\|目錄>` | *(同目錄)* | 選配 HTML 輸出檔或目錄（同時產生／更新 `index.html`） |
-| `--log-level <等級>` | `info` | RFC 5424 `stderr` 日誌等級 |
+| `--log-level <等級>` | `info` | `stdout` 與 `--logfile` 日誌等級 |
+| `--logfile <路徑>` | *(無)* | 選填日誌檔路徑，支援 `{program}` 與 `{timestamp}` |
+
+### `ikuai_block.py`（選配 iKuai 自動封鎖工具）
+
+與唯讀的 `network_audit.py` 完全分離。讀取攻擊稽核 JSON 報表（`threat_intel.recommended_blocklist.ips`），維護單一專用 iKuai ACL 丟包規則（`AthenaAutoBlock`，預設 `dir=forward`、`src_addr.custom`），支援 TTL 到期解封與累犯自動續期。
+
+- **預設條件**：`ipsum >= 7` 且 `count >= 50`、`TTL = 72h`、新報表再次出現自動續期 `+72h`、預設**不排除** Shodan／Censys（`BLOCK_EXCLUDE_SCANNERS=false`）。
+- **安全防護**：預設皆為**預覽模式**（需加 `--apply` 才寫入）；JSON 檔名須含合法 `YYYYMMDD_HHMMSS` 時間戳記且**嚴格新於**上次已同步紀錄（防止同一份或舊報表重複續期）；強制排除非公網 IP、我方 WAN IP、常見公開 DNS 與 `BLOCK_ALLOWLIST`；封鎖清單為空時自動停用 ACL 並清空 `src_addr.custom`。
+- **全域參數**（置於子指令前）：`--env-file <路徑>`、`--log-level <等級>`、`--logfile <路徑>`（支援 `{program}` 與 `{timestamp}`）。
+- **選填環境變數**（詳見 `.env.example`）：`BLOCK_ACL_NAME`、`BLOCK_ACL_DIR`、`BLOCK_ACL_IN_IFACE`、`BLOCK_ACL_PRIO`、`BLOCK_MIN_IPSUM`、`BLOCK_MIN_COUNT`、`BLOCK_TTL_HOURS`、`BLOCK_EXTEND_ON_HIT`、`BLOCK_EXCLUDE_SCANNERS`、`BLOCK_ALLOWLIST`、`BLOCK_ALLOWLIST_FILE`、`BLOCK_MAX_ADD`、`BLOCK_MAX_TOTAL`、`BLOCK_STATE_FILE`。
+
+```bash
+# 預覽（不修改路由器，同步寫入日誌檔）
+python3 ikuai_block.py --env-file /path/to/.env --logfile logs/{program}_{timestamp}.log sync
+
+# 實際寫入 iKuai
+python3 ikuai_block.py --env-file /path/to/.env sync --apply
+
+# 查詢目前封鎖清單、開始／預計解封時間、剩餘時間與同步狀態
+python3 ikuai_block.py --env-file /path/to/.env status
+
+# 僅解除到期 IP（適合每小時 cron 排程）
+python3 ikuai_block.py --env-file /path/to/.env expire --apply
+
+# 手動解封（單一 IP 或全部清空）
+python3 ikuai_block.py --env-file /path/to/.env unblock 198.51.100.10 --apply
+python3 ikuai_block.py --env-file /path/to/.env unblock --all --apply
+```
 
 ---
 
