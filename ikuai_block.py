@@ -873,7 +873,8 @@ def cmd_sync(args: argparse.Namespace, cfg: dict[str, Any]) -> int:
                 skipped.append({"ip": ip, "ipsum": ipsum_score, "count": count, "reason": allow_reason})
                 continue
 
-            if exclude_scanners and SCANNER_ORG_RE.search(org):
+            is_sc = bool(row["is_scanner"]) if "is_scanner" in row else bool(SCANNER_ORG_RE.search(org))
+            if exclude_scanners and is_sc:
                 skipped.append({"ip": ip, "ipsum": ipsum_score, "count": count, "reason": f"scanner_org:{org}"})
                 continue
 

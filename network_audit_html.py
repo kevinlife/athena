@@ -2174,7 +2174,7 @@ def render_attack_html(payload: dict) -> str:
             "target": "sec-trend",
         })
 
-    bl_ips = rec_bl.get("ips") or []
+    bl_ips = _filter_blocklist_for_html(rec_bl.get("ips") or [])
     if bl_ips or ipsum_ext_ips > 0:
         issues.append({
             "sev": "yellow", "title": f"建議封鎖清單 {len(bl_ips)} IP / {len(rec_bl.get('cidrs') or [])} 網段",
@@ -2705,8 +2705,17 @@ def render_attack_html(payload: dict) -> str:
     )
 
 
+def _filter_blocklist_for_html(raw_ips: list) -> list:
+    """Return only entries marked out_html=True (backward-compatible with older JSONs)."""
+    if not raw_ips:
+        return []
+    if any(isinstance(x, dict) and "out_html" in x for x in raw_ips):
+        return [x for x in raw_ips if isinstance(x, dict) and x.get("out_html") is True]
+    return [x for x in raw_ips if isinstance(x, dict) and not x.get("is_scanner")][:25]
+
+
 def _build_blocklist_card(rec_bl: dict, ipsum: dict) -> str:
-    ips = rec_bl.get("ips") or []
+    ips = _filter_blocklist_for_html(rec_bl.get("ips") or [])
     cidrs = rec_bl.get("cidrs") or []
     unlisted = ipsum.get("unlisted_high_freq") or []
     if not ips and not cidrs and not unlisted:

@@ -2708,10 +2708,10 @@ def run_attack_mode(
         scam_meta["high_risk_count"] = len(high_risk_ips)
         scam_meta["anonymizer_counts"] = anon_counts
 
-    # Recommended blocklist (exclude known scanner platforms, P2P-only peers & WAN IPs) (J-04, J-08)
+    # Recommended blocklist (retain full block_pool with is_scanner & out_html flags)
     rec_ips_scored: list[tuple[float, dict]] = []
     block_pool = set(ip for ip, sc in ipsum_scores.items() if sc >= min_lv and ip in non_p2p_ipv4) | set(high_risk_ips)
-    # Ensure all block_pool candidates have offline MMDB metadata before scanner exclusion
+    # Ensure all block_pool candidates have offline MMDB metadata for scanner tagging
     missing_block_geo = [ip for ip in block_pool if ip not in geo_map]
     if missing_block_geo and not args.no_asn:
         extra_geo, _ = lookup_asns_offline(intel_db, missing_block_geo, exclude_ips=set(syslog_res["detected_wan_ipv4"]))
@@ -2719,8 +2719,7 @@ def run_attack_mode(
 
     for ip in block_pool:
         g = geo_map.get(ip) or {}
-        if is_known_scanner_org(g.get("org"), g.get("as")):
-            continue
+        is_sc = bool(is_known_scanner_org(g.get("org"), g.get("as")))
         cnt = non_p2p_ipv4.get(ip, all_src_ipv4.get(ip, 0))
         isc = ipsum_scores.get(ip, 0)
         sd = scam_map.get(ip) or {}
@@ -2734,6 +2733,8 @@ def run_attack_mode(
             "risk": sd.get("risk") or None,
             "org": g.get("org") or g.get("as") or "",
             "country_zh": g.get("country_zh") or "",
+            "is_scanner": is_sc,
+            "out_html": False,
         }
         if g.get("單位名稱"):
             entry["單位名稱"] = g["單位名稱"]
@@ -2743,6 +2744,14 @@ def run_attack_mode(
             entry["ASN單位"] = g.get("ASN單位", "")
         rec_ips_scored.append((cnt * weight, entry))
     rec_ips_scored.sort(key=lambda x: (-x[0], -x[1]["count"]))
+
+    # Mark only the top 25 non-scanner entries for HTML report display
+    out_html_count = 0
+    for _, entry in rec_ips_scored:
+        if not entry["is_scanner"] and out_html_count < 25:
+            entry["out_html"] = True
+            out_html_count += 1
+
     rec_cidrs: list[str] = []
     for s24 in syslog_res["top15_slash24"]:
         g = geo_map.get(s24["sample_ip"]) or {}
@@ -2751,13 +2760,13 @@ def run_attack_mode(
             if sc_s >= min_lv or s24["count"] >= 200:
                 rec_cidrs.append(s24["cidr"])
 
-    # Keep only scores for top20, /24 samples, and recommended blocklist in JSON
+    # Keep only scores for top20, /24 samples, and HTML-displayed blocklist entries in JSON
     export_ipsum_scores = {
         ip: ipsum_scores[ip]
         for ip in (
             {x["ip"] for x in syslog_res["top20_src_ips"]}
             | {x["sample_ip"] for x in syslog_res["top15_slash24"]}
-            | {x[1]["ip"] for x in rec_ips_scored[:30]}
+            | {x[1]["ip"] for x in rec_ips_scored if x[1]["out_html"]}
         )
         if ip in ipsum_scores
     }
@@ -2765,7 +2774,7 @@ def run_attack_mode(
         "ipsum": {**ipsum_meta, "scores": export_ipsum_scores},
         "scamalytics": {**scam_meta, "map": scam_map},
         "recommended_blocklist": {
-            "ips": [x[1] for x in rec_ips_scored[:25]],
+            "ips": [x[1] for x in rec_ips_scored],
             "cidrs": rec_cidrs[:10],
         },
     }
