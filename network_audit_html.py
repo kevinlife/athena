@@ -34,52 +34,110 @@ import urllib.parse
 from pathlib import Path
 from typing import Any
 
-_LEVEL_CHOICES: tuple[str, ...] = ("debug", "info", "notice", "warning", "error", "crit")
-_LEVEL_MAP: dict[str, int] = {
-    "debug": logging.DEBUG,
-    "info": logging.INFO,
-    "notice": logging.INFO,
-    "warning": logging.WARNING,
-    "warn": logging.WARNING,
-    "error": logging.ERROR,
-    "err": logging.ERROR,
-    "crit": logging.CRITICAL,
-    "critical": logging.CRITICAL,
+# --- Inlined human-readable Traditional Chinese logger (stdout + optional --logfile, no RFC 5424) ---
+import datetime as _hl_dt
+
+_HL_LEVEL_ORDER = {
+    "debug": 10, "info": 20, "ok": 20, "skip": 20, "notice": 20, "summary": 20,
+    "warning": 30, "warn": 30, "error": 40, "err": 40, "crit": 50, "critical": 50,
 }
+_LEVEL_CHOICES: tuple[str, ...] = ("debug", "info", "notice", "warning", "error", "crit")
+_HL_TAG_MAP = {
+    "debug": "[DEBUG]", "info": "[INFO]", "notice": "[INFO]", "ok": "[OK]", "skip": "[SKIP]",
+    "warning": "[WARNING]", "warn": "[WARNING]", "error": "[ERROR]", "err": "[ERROR]",
+    "crit": "[ERROR]", "critical": "[ERROR]", "summary": "[SUMMARY]",
+}
+_HL_NL_RE = re.compile(r"[\r\n\x00]+")
 
 
-class SyslogLogger:
-    """Standalone stderr-only logger (zero external or cross-module dependencies)."""
+def _hl_now_ts() -> str:
+    return _hl_dt.datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _hl_file_stamp() -> str:
+    return _hl_dt.datetime.now().astimezone().strftime("%Y%m%d_%H%M%S")
+
+
+class HumanLogger:
+    """Plain-text Traditional Chinese logger mirroring stdout and optional --logfile."""
 
     def __init__(self, name: str) -> None:
-        self._log = logging.getLogger(name)
-        if not self._log.handlers:
-            handler = logging.StreamHandler(sys.stderr)
-            handler.setFormatter(logging.Formatter("%(levelname)s %(name)s: %(message)s"))
-            self._log.addHandler(handler)
-        self._log.setLevel(logging.INFO)
+        self.app_name = str(name or Path(sys.argv[0]).stem or "network_audit_html")
+        self.min_level = 20
+        self._log_file: Any = None
+        self.log_path: Path | None = None
+        self._start_stamp = _hl_file_stamp()
 
     def set_level(self, level: str) -> None:
-        key = str(level or "info").strip().lower()
-        self._log.setLevel(_LEVEL_MAP.get(key, logging.INFO))
+        self.min_level = _HL_LEVEL_ORDER.get(str(level or "info").strip().lower(), 20)
+
+    def _resolve_log_path(self, template: str) -> Path:
+        prog = Path(sys.argv[0]).stem or self.app_name
+        expanded = str(template).replace("{program}", prog).replace("{timestamp}", self._start_stamp)
+        return Path(expanded).expanduser()
+
+    def configure_logfile(self, template: str | Path | None) -> Path | None:
+        if not template or not str(template).strip():
+            return None
+        path = self._resolve_log_path(str(template))
+        try:
+            if path.parent and str(path.parent) not in ("", "."):
+                path.parent.mkdir(parents=True, exist_ok=True)
+            self._log_file = path.open("a", encoding="utf-8", buffering=1)
+            self.log_path = path
+            return path
+        except OSError as exc:
+            sys.stdout.write(f"{_hl_now_ts()} [ERROR] 無法建立或寫入日誌檔：{path}（{exc}）\n")
+            sys.stdout.flush()
+            raise SystemExit(2)
+
+    def close(self) -> None:
+        if self._log_file is not None:
+            try:
+                self._log_file.close()
+            except OSError:
+                pass
+            self._log_file = None
+
+    def _emit(self, level: str, msg: str) -> None:
+        key = str(level).strip().lower()
+        if _HL_LEVEL_ORDER.get(key, 20) < self.min_level:
+            return
+        tag = _HL_TAG_MAP.get(key, "[INFO]")
+        clean_msg = _HL_NL_RE.sub(" ", str(msg)).strip()
+        payload = f"{_hl_now_ts()} {tag} {clean_msg}\n"
+        sys.stdout.write(payload)
+        sys.stdout.flush()
+        if self._log_file is not None:
+            try:
+                self._log_file.write(payload)
+                self._log_file.flush()
+            except OSError:
+                pass
 
     def debug(self, msg: str, **_: Any) -> None:
-        self._log.debug(msg)
+        self._emit("debug", msg)
 
     def info(self, msg: str, **_: Any) -> None:
-        self._log.info(msg)
+        self._emit("info", msg)
+
+    def ok(self, msg: str, **_: Any) -> None:
+        self._emit("ok", msg)
+
+    def skip(self, msg: str, **_: Any) -> None:
+        self._emit("skip", msg)
 
     def notice(self, msg: str, **_: Any) -> None:
-        self._log.info(msg)
+        self._emit("notice", msg)
 
     def warning(self, msg: str, **_: Any) -> None:
-        self._log.warning(msg)
+        self._emit("warning", msg)
 
     def error(self, msg: str, **_: Any) -> None:
-        self._log.error(msg)
+        self._emit("error", msg)
 
     def critical(self, msg: str, **_: Any) -> None:
-        self._log.critical(msg)
+        self._emit("critical", msg)
 
 
 def add_log_level_arg(parser: argparse.ArgumentParser, default: str = "info") -> None:
@@ -87,8 +145,17 @@ def add_log_level_arg(parser: argparse.ArgumentParser, default: str = "info") ->
         "--log-level",
         choices=_LEVEL_CHOICES,
         default=default,
-        help=f"Console log verbosity (stderr-only, no log files; default: {default}).",
+        help=f"主控台與日誌檔輸出等級（預設：{default}）。",
     )
+    parser.add_argument(
+        "--logfile",
+        default=None,
+        help="選填日誌檔路徑，支援 {program} 與 {timestamp}（例：logs/{program}_{timestamp}.log）；未指定則不寫檔。",
+    )
+
+
+SyslogLogger = HumanLogger
+# --- End inlined human-readable logger ---
 
 
 # ISO-3166-1 alpha-2 (zh-TW) lookup table (source: Wikipedia)
@@ -3719,38 +3786,43 @@ def render_file(json_path: Path, html_out: Path | None = None) -> tuple[Path, Pa
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Render offline SOC-style HTML audit report from a network_audit.py JSON file."
+        description="將 network_audit.py 產出的 JSON 轉成離線 SOC 互動式 HTML 報表。"
     )
     parser.add_argument(
         "--json",
         type=Path,
         required=True,
-        help="Input audit JSON file path (default output: same directory with .html suffix).",
+        help="輸入稽核 JSON 檔案路徑（預設於同目錄輸出 .html）。",
     )
     parser.add_argument(
         "--html-out",
         type=Path,
         default=None,
-        help="Optional HTML file or directory path; when specified, also generates/updates index.html in that directory.",
+        help="選填 HTML 檔案或目錄路徑；指定時同步建立／更新該目錄的 index.html。",
     )
     add_log_level_arg(parser)
     args = parser.parse_args()
     LOG.set_level(args.log_level)
-
-    if not args.json.is_file():
-        LOG.error(f"找不到 JSON 檔案：{args.json}", msgid="JSON_MISSING")
-        return 1
+    if args.logfile:
+        LOG.configure_logfile(args.logfile)
 
     try:
-        hp, idx_p = render_file(args.json, args.html_out)
-    except (OSError, json.JSONDecodeError, ValueError) as exc:
-        LOG.error(f"轉檔 HTML 失敗：{exc}", msgid="RENDER_ERR")
-        return 1
+        if not args.json.is_file():
+            LOG.error(f"找不到 JSON 檔案：{args.json}")
+            return 1
 
-    print(str(hp))
-    if idx_p is not None:
-        print(str(idx_p))
-    return 0
+        try:
+            hp, idx_p = render_file(args.json, args.html_out)
+        except (OSError, json.JSONDecodeError, ValueError) as exc:
+            LOG.error(f"轉檔 HTML 失敗：{exc}")
+            return 1
+
+        print(str(hp))
+        if idx_p is not None:
+            print(str(idx_p))
+        return 0
+    finally:
+        LOG.close()
 
 
 if __name__ == "__main__":

@@ -66,117 +66,59 @@ def _load_tz() -> datetime.timezone:
 TZ = _load_tz()
 
 # ============================================================================
-# RFC 5424 console logger (stderr-only, zero log files, merged from syslog_fmt)
+# Human-readable Traditional Chinese logger (stdout + optional --logfile, no RFC 5424)
 # ============================================================================
-SEV_EMERG = 0
-SEV_ALERT = 1
-SEV_CRIT = 2
-SEV_ERR = 3
-SEV_WARNING = 4
-SEV_NOTICE = 5
-SEV_INFO = 6
-SEV_DEBUG = 7
-
-SEV_NAMES: dict[int, str] = {
-    SEV_EMERG: "EMERG",
-    SEV_ALERT: "ALERT",
-    SEV_CRIT: "CRIT",
-    SEV_ERR: "ERR",
-    SEV_WARNING: "WARNING",
-    SEV_NOTICE: "NOTICE",
-    SEV_INFO: "INFO",
-    SEV_DEBUG: "DEBUG",
+_HL_LEVEL_ORDER = {
+    "debug": 10, "info": 20, "ok": 20, "skip": 20, "notice": 20, "summary": 20,
+    "warning": 30, "warn": 30, "error": 40, "err": 40, "crit": 50, "critical": 50,
 }
-
 LEVEL_CHOICES: tuple[str, ...] = ("debug", "info", "notice", "warning", "error", "crit")
-
-_LEVEL_MAP: dict[str, int] = {
-    "debug": SEV_DEBUG,
-    "info": SEV_INFO,
-    "notice": SEV_NOTICE,
-    "warning": SEV_WARNING,
-    "warn": SEV_WARNING,
-    "error": SEV_ERR,
-    "err": SEV_ERR,
-    "crit": SEV_CRIT,
-    "critical": SEV_CRIT,
-    "alert": SEV_ALERT,
-    "emerg": SEV_EMERG,
+_HL_TAG_MAP = {
+    "debug": "[DEBUG]", "info": "[INFO]", "notice": "[INFO]", "ok": "[OK]", "skip": "[SKIP]",
+    "warning": "[WARNING]", "warn": "[WARNING]", "error": "[ERROR]", "err": "[ERROR]",
+    "crit": "[ERROR]", "critical": "[ERROR]", "summary": "[SUMMARY]",
 }
-
-_PRINTUSASCII_BAD_RE = re.compile(r"[^\x21-\x7e]")
-_SD_NAME_BAD_RE = re.compile(r"[^\x21-\x7e]|[=\s\]\"]")
 _CTRL_NL_RE = re.compile(r"[\r\n\x00]+")
 
 
-def parse_log_level(level: str | int) -> int:
-    if isinstance(level, int):
-        return max(SEV_EMERG, min(SEV_DEBUG, level))
-    key = str(level).strip().lower()
-    if key in _LEVEL_MAP:
-        return _LEVEL_MAP[key]
-    raise ValueError(f"Unsupported log level: {level!r}")
+def _hl_now_ts() -> str:
+    return datetime.datetime.now(TZ).strftime("%Y-%m-%d %H:%M:%S")
 
 
-def _sanitize_header_token(val: str, max_len: int) -> str:
-    cleaned = _PRINTUSASCII_BAD_RE.sub("_", str(val or "").strip())
-    if not cleaned:
-        return "-"
-    return cleaned[:max_len]
+def _hl_file_stamp() -> str:
+    return datetime.datetime.now(TZ).strftime("%Y%m%d_%H%M%S")
 
 
-def _escape_sd_value(val: Any) -> str:
-    s = _CTRL_NL_RE.sub(" ", str(val))
-    return s.replace("\\", "\\\\").replace('"', '\\"').replace("]", "\\]")
-
-
-def _format_sd(sd: Mapping[str, Any] | None, sd_id: str = "ctx@32473") -> str:
-    if not sd:
-        return "-"
-    safe_id = _SD_NAME_BAD_RE.sub("_", str(sd_id))[:32] or "ctx@32473"
-    parts: list[str] = []
-    for k, v in sd.items():
-        if v is None:
-            continue
-        safe_k = _SD_NAME_BAD_RE.sub("_", str(k))[:32]
-        if not safe_k:
-            continue
-        parts.append(f'{safe_k}="{_escape_sd_value(v)}"')
-    if not parts:
-        return "-"
-    return f"[{safe_id} {' '.join(parts)}]"
-
-
-class SyslogLogger:
-    """Emit RFC 5424 formatted single-line logs strictly to stderr (no files)."""
+class HumanLogger:
+    """Plain-text Traditional Chinese logger mirroring stdout and optional --logfile."""
 
     def __init__(
         self,
         app_name: str,
         *,
-        facility: int = 16,  # local0
-        min_level: str | int = SEV_INFO,
-        hostname: str | None = None,
+        min_level: str = "info",
         secrets: Iterable[str] = (),
         stream: Any = None,
     ) -> None:
-        self.app_name = _sanitize_header_token(app_name, 48)
-        self.facility = max(0, min(23, int(facility)))
-        self.min_level = parse_log_level(min_level)
-        if hostname is None:
-            try:
-                hostname = socket.gethostname()
-            except OSError:
-                hostname = "-"
-        self.hostname = _sanitize_header_token(hostname, 255)
-        self.procid = _sanitize_header_token(str(os.getpid()), 128)
+        self.app_name = str(app_name or Path(sys.argv[0]).stem or "app")
+        self.min_level = _HL_LEVEL_ORDER.get(str(min_level).strip().lower(), 20)
         self._secrets: list[str] = []
         self._stream = stream
+        self._console_enabled = True
+        self._log_file: Any = None
+        self.log_path: Path | None = None
+        self._start_stamp = _hl_file_stamp()
         for sec in secrets:
             self.register_secret(sec)
 
-    def set_level(self, level: str | int) -> None:
-        self.min_level = parse_log_level(level)
+    def set_level(self, level: str) -> None:
+        key = str(level).strip().lower()
+        if key not in _HL_LEVEL_ORDER:
+            raise ValueError(f"不支援的日誌等級：{level!r}")
+        self.min_level = _HL_LEVEL_ORDER[key]
+
+    def set_console_enabled(self, enabled: bool) -> None:
+        self._console_enabled = bool(enabled)
 
     def register_secret(self, secret: str | None) -> None:
         if not secret:
@@ -192,81 +134,109 @@ class SyslogLogger:
                 out = out.replace(sec, "<REDACTED>")
         return out
 
-    def format_line(
-        self,
-        severity: int,
-        message: str,
-        *,
-        msgid: str = "-",
-        sd: Mapping[str, Any] | None = None,
-    ) -> str:
-        sev = max(SEV_EMERG, min(SEV_DEBUG, int(severity)))
-        pri = self.facility * 8 + sev
-        now = datetime.datetime.now(TZ)
-        off = now.utcoffset() or datetime.timedelta(0)
-        total_mins = int(off.total_seconds() // 60)
-        sign = "+" if total_mins >= 0 else "-"
-        oh, om = divmod(abs(total_mins), 60)
-        ts = now.strftime("%Y-%m-%dT%H:%M:%S.") + f"{now.microsecond // 1000:03d}{sign}{oh:02d}:{om:02d}"
-        safe_msgid = _sanitize_header_token(msgid, 32)
-        redacted_sd: dict[str, Any] | None = None
-        if sd:
-            redacted_sd = {
-                k: (self._redact(str(v)) if v is not None else None)
-                for k, v in sd.items()
-            }
-        sd_str = _format_sd(redacted_sd)
-        clean_msg = self._redact(_CTRL_NL_RE.sub(" ", str(message)).strip())
-        sev_label = SEV_NAMES.get(sev, "INFO")
-        return f"<{pri}>1 {ts} {self.hostname} {self.app_name} {self.procid} {safe_msgid} {sd_str} {sev_label} {clean_msg}"
+    def _resolve_log_path(self, template: str) -> Path:
+        prog = Path(sys.argv[0]).stem or self.app_name
+        expanded = str(template).replace("{program}", prog).replace("{timestamp}", self._start_stamp)
+        return Path(expanded).expanduser()
 
-    def emit(
-        self,
-        severity: int,
-        message: str,
-        *,
-        msgid: str = "-",
-        sd: Mapping[str, Any] | None = None,
-    ) -> None:
-        sev = max(SEV_EMERG, min(SEV_DEBUG, int(severity)))
-        if sev > self.min_level:
+    def configure_logfile(self, template: str | Path | None) -> Path | None:
+        if not template or not str(template).strip():
+            return None
+        path = self._resolve_log_path(str(template))
+        try:
+            if path.parent and str(path.parent) not in ("", "."):
+                path.parent.mkdir(parents=True, exist_ok=True)
+            self._log_file = path.open("a", encoding="utf-8", buffering=1)
+            self.log_path = path
+            return path
+        except OSError as exc:
+            err_line = f"{_hl_now_ts()} [ERROR] 無法建立或寫入日誌檔：{path}（{exc}）"
+            target = self._stream if self._stream is not None else sys.stdout
+            target.write(err_line + "\n")
+            if hasattr(target, "flush"):
+                target.flush()
+            raise SystemExit(2)
+
+    def close(self) -> None:
+        if self._log_file is not None:
+            try:
+                self._log_file.close()
+            except OSError:
+                pass
+            self._log_file = None
+
+    def _write_block(self, text: str) -> None:
+        payload = text + "\n"
+        if self._console_enabled:
+            target = self._stream if self._stream is not None else sys.stdout
+            target.write(payload)
+            if hasattr(target, "flush"):
+                target.flush()
+        if self._log_file is not None:
+            try:
+                self._log_file.write(payload)
+                self._log_file.flush()
+            except OSError:
+                pass
+
+    def emit(self, level: str, message: str, *, msgid: str = "-", sd: Mapping[str, Any] | None = None) -> None:
+        key = str(level).strip().lower()
+        if _HL_LEVEL_ORDER.get(key, 20) < self.min_level:
             return
-        line = self.format_line(sev, message, msgid=msgid, sd=sd)
-        target = self._stream if self._stream is not None else sys.stderr
-        target.write(line + "\n")
-        if hasattr(target, "flush"):
-            target.flush()
+        tag = _HL_TAG_MAP.get(key, "[INFO]")
+        clean_msg = self._redact(_CTRL_NL_RE.sub(" ", str(message)).strip())
+        self._write_block(f"{_hl_now_ts()} {tag} {clean_msg}")
+
+    def summary(self, title: str, lines: Iterable[str], *, level: str = "summary") -> None:
+        key = str(level).strip().lower()
+        if _HL_LEVEL_ORDER.get(key, 20) < self.min_level:
+            return
+        tag = _HL_TAG_MAP.get(key, "[SUMMARY]")
+        clean_title = self._redact(_CTRL_NL_RE.sub(" ", str(title)).strip())
+        body = [f"  {self._redact(_CTRL_NL_RE.sub(' ', str(ln)).rstrip())}" for ln in lines if str(ln).strip()]
+        self._write_block("\n".join([f"{_hl_now_ts()} {tag} {clean_title}"] + body))
 
     def debug(self, message: str, *, msgid: str = "-", sd: Mapping[str, Any] | None = None) -> None:
-        self.emit(SEV_DEBUG, message, msgid=msgid, sd=sd)
+        self.emit("debug", message)
 
     def info(self, message: str, *, msgid: str = "-", sd: Mapping[str, Any] | None = None) -> None:
-        self.emit(SEV_INFO, message, msgid=msgid, sd=sd)
+        self.emit("info", message)
+
+    def ok(self, message: str, *, msgid: str = "-", sd: Mapping[str, Any] | None = None) -> None:
+        self.emit("ok", message)
+
+    def skip(self, message: str, *, msgid: str = "-", sd: Mapping[str, Any] | None = None) -> None:
+        self.emit("skip", message)
 
     def notice(self, message: str, *, msgid: str = "-", sd: Mapping[str, Any] | None = None) -> None:
-        self.emit(SEV_NOTICE, message, msgid=msgid, sd=sd)
+        self.emit("notice", message)
 
     def warning(self, message: str, *, msgid: str = "-", sd: Mapping[str, Any] | None = None) -> None:
-        self.emit(SEV_WARNING, message, msgid=msgid, sd=sd)
+        self.emit("warning", message)
 
     def error(self, message: str, *, msgid: str = "-", sd: Mapping[str, Any] | None = None) -> None:
-        self.emit(SEV_ERR, message, msgid=msgid, sd=sd)
+        self.emit("error", message)
 
     def critical(self, message: str, *, msgid: str = "-", sd: Mapping[str, Any] | None = None) -> None:
-        self.emit(SEV_CRIT, message, msgid=msgid, sd=sd)
+        self.emit("critical", message)
 
 
 def add_log_level_arg(parser: Any, default: str = "info") -> None:
-    """Register standard --log-level argument on an argparse.ArgumentParser."""
+    """註冊繁體中文 --log-level 與 --logfile 參數（--help 絕不寫入日誌檔）。"""
     parser.add_argument(
         "--log-level",
         choices=LEVEL_CHOICES,
         default=default,
-        help=f"RFC 5424 console 日誌等級（輸出至 stderr，不寫檔；預設：{default}）。",
+        help=f"主控台與日誌檔輸出等級（預設：{default}）。",
+    )
+    parser.add_argument(
+        "--logfile",
+        default=None,
+        help="選填日誌檔路徑，支援 {program} 與 {timestamp}（例：logs/{program}_{timestamp}.log）；未指定則不寫檔。",
     )
 
 
-LOG = SyslogLogger("network_audit")
+LOG = HumanLogger("network_audit")
 
 
 def _env_path_or(key: str, fallback: Path) -> Path:
@@ -3928,10 +3898,16 @@ def main() -> int:
             "(default: same directory as JSON, no index.html; when specified, also updates index.html)."
         ),
     )
-    parser.add_argument("--no-html", action="store_true", help="Skip calling network_audit_html.py after writing JSON.")
-    parser.add_argument("--stdout-json", action="store_true", help="Print JSON payload to stdout (for skill/script piping).")
+    parser.add_argument("--no-html", action="store_true", help="產出 JSON 後略過呼叫 network_audit_html.py。")
+    parser.add_argument("--stdout-json", action="store_true", help="將 JSON 資料直接輸出至 stdout（供程式管線串接用）。")
     add_log_level_arg(parser)
     args = parser.parse_args()
+    LOG.set_level(args.log_level)
+    if args.stdout_json:
+        LOG.set_console_enabled(False)
+    if args.logfile:
+        LOG.configure_logfile(args.logfile)
+        LOG.info(f"日誌檔：{LOG.log_path}")
     args.pihole_env = args.env_file.expanduser()
     args.data_dir = (args.data_dir.expanduser() if args.data_dir is not None else resolved_data_dir)
     args.reports_dir = args.reports_dir.expanduser()
@@ -3999,21 +3975,48 @@ def main() -> int:
                 f"HTML 轉檔失敗（rc={res.returncode}）：{' | '.join(err_tail) if err_tail else '無 stderr'}",
                 msgid="HTML_ERR",
             )
-        out_paths = [ln.strip() for ln in (res.stdout or "").splitlines() if ln.strip()]
+        out_paths = [
+            ln.strip()
+            for ln in (res.stdout or "").splitlines()
+            if ln.strip() and not re.match(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} \[", ln.strip())
+        ]
         return out_paths, res.returncode
 
     if args.update_db:
         res = update_offline_dbs(env_path=args.pihole_env, base_dir=args.data_dir, ipsum_path=args.ipsum_file)
-        print(json.dumps(res, ensure_ascii=False, indent=2))
+        lines: list[str] = []
+        mmdb_res = res.get("mmdb")
+        if isinstance(mmdb_res, dict):
+            if mmdb_res.get("skipped"):
+                lines.append(f"MMDB 資料庫：已略過（{mmdb_res.get('reason', '')}）")
+            else:
+                for db_name, info in mmdb_res.items():
+                    if isinstance(info, dict):
+                        lines.append(f"{db_name}：{'成功' if info.get('ok') else '失敗'}（{info.get('size_mb', info.get('error', ''))}）")
+        ipsum_res = res.get("ipsum")
+        if isinstance(ipsum_res, dict):
+            lines.append(f"ipsum.txt：{'已更新' if not ipsum_res.get('skipped') else '已略過'}（筆數：{ipsum_res.get('entries', 0)}）")
+        LOG.summary("離線資料庫更新彙整", lines or ["已完成更新檢查"])
+        LOG.close()
         return 0
 
     if args.prune_cache or args.cache_stats:
-        out: dict = {}
+        lines = []
         if args.prune_cache:
-            out["pruned"] = prune_scam_cache(args.scam_cache)
+            pr = prune_scam_cache(args.scam_cache)
+            lines.append(f"已清除過期快取：{pr.get('removed', 0)} 筆（保留：{pr.get('remaining', 0)} 筆）")
         if args.cache_stats:
-            out["stats"] = offline_stats(args.data_dir, args.ipsum_file, args.scam_cache)
-        print(json.dumps(out, ensure_ascii=False, indent=2))
+            st = offline_stats(args.data_dir, args.ipsum_file, args.scam_cache)
+            for db_name, info in (st.get("mmdb") or {}).items():
+                if isinstance(info, dict):
+                    st_txt = f"{info.get('size_mb', 0)} MB（更新：{info.get('mtime', '-')}）" if info.get("exists") else "不存在"
+                    lines.append(f"{db_name}：{st_txt}")
+            ip_st = st.get("ipsum") or {}
+            lines.append(f"ipsum.txt：{ip_st.get('entries', 0)} 筆（{'存在' if ip_st.get('exists') else '不存在'}）")
+            sc_st = st.get("scamalytics_cache") or {}
+            lines.append(f"scamalytics_cache.json：{sc_st.get('entries', 0)} 筆（剩餘配額：{sc_st.get('credits_remaining', '未知')}）")
+        LOG.summary("離線資料庫與快取狀態彙整", lines or ["無統計資料"])
+        LOG.close()
         return 0
 
     mode = args.mode
@@ -4084,8 +4087,8 @@ def main() -> int:
         out_obj: object = payloads[0] if (len(payloads) == 1 and (mode != "group" or args.group)) else payloads
         print(json.dumps(out_obj, ensure_ascii=False, indent=2))
     else:
-        for p in all_out_paths:
-            print(p)
+        LOG.summary("產出檔案彙整", all_out_paths)
+    LOG.close()
     return final_rc
 
 
