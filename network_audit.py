@@ -350,6 +350,7 @@ KNOWN_VENDOR_PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"\bfastly\b", re.I), "Fastly CDN"),
     (re.compile(r"\b(line|ly\s*corp(?:oration)?|naver)\b", re.I), "LINE"),
     (re.compile(r"\b(tencent|qq|wechat|dnspod)\b", re.I), "Tencent"),
+    (re.compile(r"\b(alibaba|aliyun|alicloud|taobao|alipay)\b", re.I), "Alibaba Cloud"),
 ]
 
 
@@ -1817,6 +1818,24 @@ def _normalize_local_log_msg_key(stripped: str) -> str:
     return rest[:120]
 
 
+_LOCAL_SUDO_AUTH_RE = re.compile(r"\bsudo\b.*authentication failure", re.I)
+_RHOST_VAL_RE = re.compile(r"\brhost=(\S*)", re.I)
+_SAMBA_USERSHARE_RE = re.compile(r"/var/lib/samba/usershares/|\bprocess_usershare_file\b", re.I)
+
+
+def _is_low_risk_local_log(kw: str, line: str) -> bool:
+    """Downgrade local interactive sudo auth failures (empty rhost=) and Samba usershare permission noise."""
+    s = str(line or "")
+    low_kw = str(kw or "").lower()
+    if low_kw == "authentication failure" and _LOCAL_SUDO_AUTH_RE.search(s):
+        m = _RHOST_VAL_RE.search(s)
+        if m is not None and not m.group(1):
+            return True
+    if low_kw == "permission denied" and _SAMBA_USERSHARE_RE.search(s):
+        return True
+    return False
+
+
 def scan_local_logs(
     syslog_dir: Path,
     window_start: datetime.datetime | None = None,
@@ -1840,6 +1859,8 @@ def scan_local_logs(
     ref_year = ref_end.year
     seen_alert_keys: set[tuple[str, str]] = set()
     in_win_by_kw: Counter[str] = Counter()
+    in_win_severe_by_kw: Counter[str] = Counter()
+    in_win_low_risk_by_kw: Counter[str] = Counter()
     out_win_by_kw: Counter[str] = Counter()
     report: dict = {}
 
@@ -1888,6 +1909,10 @@ def scan_local_logs(
                                 seen_alert_keys.add(dkey)
                                 if in_win:
                                     in_win_by_kw[kw] += 1
+                                    if _is_low_risk_local_log(kw, stripped):
+                                        in_win_low_risk_by_kw[kw] += 1
+                                    else:
+                                        in_win_severe_by_kw[kw] += 1
                                 else:
                                     out_win_by_kw[kw] += 1
                         if kw not in ("sudo", "permission denied"):
@@ -1922,8 +1947,12 @@ def scan_local_logs(
 
     report["dedup_summary"] = {
         "in_window_alerts": sum(in_win_by_kw.values()),
+        "in_window_severe_alerts": sum(in_win_severe_by_kw.values()),
+        "in_window_low_risk_alerts": sum(in_win_low_risk_by_kw.values()),
         "out_of_window_alerts": sum(out_win_by_kw.values()),
         "in_window_by_keyword": dict(in_win_by_kw.most_common()),
+        "in_window_severe_by_keyword": dict(in_win_severe_by_kw.most_common()),
+        "in_window_low_risk_by_keyword": dict(in_win_low_risk_by_kw.most_common()),
         "out_of_window_by_keyword": dict(out_win_by_kw.most_common()),
     }
     return report
@@ -2799,12 +2828,14 @@ def run_attack_mode(
             "new_top_cidrs": sorted(cur_cidrs - prev_cidrs),
         }
 
-    in_win_alerts = int(((local_res.get("dedup_summary") or {}).get("in_window_alerts") or 0))
+    dedup_sum = local_res.get("dedup_summary") or {}
+    in_win_severe_alerts = int(dedup_sum.get("in_window_severe_alerts") or 0)
+    in_win_low_risk_alerts = int(dedup_sum.get("in_window_low_risk_alerts") or 0)
     alert_gaps = [g for g in syslog_res["gaps"] if g.get("status") != "pending_sync"]
     pending_gaps = [g for g in syslog_res["gaps"] if g.get("status") == "pending_sync"]
     gap_cnt = len(alert_gaps)
-    red_count = (1 if len(high_risk_ips) > 0 else 0) + (1 if in_win_alerts > 0 else 0)
-    yellow_count = (1 if gap_cnt > 0 else 0) + (1 if ipsum_meta.get("extreme_ips", 0) > 0 else 0)
+    red_count = (1 if len(high_risk_ips) > 0 else 0) + (1 if in_win_severe_alerts > 0 else 0)
+    yellow_count = (1 if gap_cnt > 0 else 0) + (1 if ipsum_meta.get("extreme_ips", 0) > 0 else 0) + (1 if in_win_severe_alerts == 0 and in_win_low_risk_alerts > 0 else 0)
     light = "red" if red_count > 0 else ("yellow" if yellow_count > 0 else "green")
     index_summary = {
         "traffic_light": light,

@@ -297,6 +297,7 @@ _KNOWN_VENDOR_PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"\bfastly\b", re.I), "Fastly CDN"),
     (re.compile(r"\b(line|ly\s*corp(?:oration)?|naver)\b", re.I), "LINE"),
     (re.compile(r"\b(tencent|qq|wechat|dnspod)\b", re.I), "Tencent"),
+    (re.compile(r"\b(alibaba|aliyun|alicloud|taobao|alipay)\b", re.I), "Alibaba Cloud"),
 ]
 
 _CN_OR_NONMAIN_DNS_RE = re.compile(r"(114dns|alidns|dnspod|\(cn\)|114\.114\.114|223\.[56]\.)", re.I)
@@ -2106,8 +2107,52 @@ def render_attack_html(payload: dict) -> str:
     # --- Unified Triage Engine ---
     issues: list[dict] = []
     severe_kws = {"failed password", "invalid user", "oom-killer", "segfault", "call trace", "syn flood"}
-    severe_in_win = sum(int(v) for k, v in in_win_kw.items() if k in severe_kws)
-    auth_fail_in_win = int(in_win_kw.get("authentication failure") or 0)
+    if "in_window_severe_by_keyword" in dedup_sum:
+        sev_kw_map = dedup_sum.get("in_window_severe_by_keyword") or {}
+        low_risk_in_win = int(dedup_sum.get("in_window_low_risk_alerts") or 0)
+        severe_in_win = sum(int(v) for k, v in sev_kw_map.items() if k in severe_kws)
+        auth_fail_in_win = int(sev_kw_map.get("authentication failure") or 0)
+    else:
+        # Backward-compatible classification for older JSON reports
+        _sudo_auth_re = re.compile(r"\bsudo\b.*authentication failure", re.I)
+        _rhost_re = re.compile(r"\brhost=(\S*)", re.I)
+        _samba_us_re = re.compile(r"/var/lib/samba/usershares/|\bprocess_usershare_file\b", re.I)
+        low_seen: set[tuple[str, str, str]] = set()
+        low_auth = 0
+        low_perm = 0
+        for lbl, linfo in local_logs.items():
+            if lbl == "dedup_summary" or not isinstance(linfo, dict):
+                continue
+            sbk = linfo.get("samples_by_keyword") or {}
+            for kw_name, items in sbk.items():
+                if kw_name not in ("authentication failure", "permission denied"):
+                    continue
+                for it in (items or []):
+                    if not isinstance(it, dict) or not it.get("in_window"):
+                        continue
+                    ln = str(it.get("line") or "")
+                    is_low = False
+                    if kw_name == "authentication failure" and _sudo_auth_re.search(ln):
+                        rm = _rhost_re.search(ln)
+                        if rm is not None and not rm.group(1):
+                            is_low = True
+                    elif kw_name == "permission denied" and _samba_us_re.search(ln):
+                        is_low = True
+                    if not is_low:
+                        continue
+                    norm_ln = re.sub(r"^\S+\s+\S+\s+", "", ln)[:100]
+                    dkey = (str(it.get("ts") or ""), kw_name, norm_ln)
+                    if dkey in low_seen:
+                        continue
+                    low_seen.add(dkey)
+                    if kw_name == "authentication failure":
+                        low_auth += 1
+                    else:
+                        low_perm += 1
+        low_risk_in_win = low_auth + low_perm
+        severe_in_win = sum(int(v) for k, v in in_win_kw.items() if k in severe_kws)
+        auth_fail_in_win = max(0, int(in_win_kw.get("authentication failure") or 0) - low_auth)
+
     if severe_in_win > 0 or auth_fail_in_win >= 5:
         issues.append({
             "sev": "red", "title": f"本機窗內嚴重告警 {in_win_alerts} 筆",
@@ -2115,9 +2160,13 @@ def render_attack_html(payload: dict) -> str:
             "target": "sec-logs",
         })
     elif in_win_alerts > 0:
+        if low_risk_in_win > 0:
+            desc_txt = f"其中 {low_risk_in_win} 筆屬本機 sudo（rhost= 空白）或 Samba usershares 權限訊息，已降為黃燈，可展開原行確認"
+        else:
+            desc_txt = "含少量本機認證失敗或權限提示，可展開原行確認"
         issues.append({
             "sev": "yellow", "title": f"本機窗內紀錄 {in_win_alerts} 筆",
-            "desc": "含少量本機 sudo 密碼失敗或權限提示，可展開原行確認",
+            "desc": desc_txt,
             "target": "sec-logs",
         })
 
